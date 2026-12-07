@@ -1,6 +1,6 @@
 [package]
 name = "vidr"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.95"
 description = "Video library for Rust: hardware and CPU decode and encode, with H.264, HEVC, AV1 and VP9 support, colour handling and frames as GPU tensors"
@@ -31,7 +31,7 @@ nvdec = [
   "hevc",
   "av1",
   "vp9",
-  "numr/cuda",
+  "numr/cuda-raw-interop",
   "dep:cudarc",
   "dep:libloading",
 ]
@@ -47,7 +47,7 @@ nvenc = [
   "h264",
   "hevc",
   "av1",
-  "numr/cuda",
+  "numr/cuda-raw-interop",
   "dep:cudarc",
   "dep:libloading",
 ]
@@ -81,6 +81,7 @@ vulkan-video = [
   "vp9",
   "av1",
   "wgpu",
+  "numr/wgpu-raw-interop",
   "dep:ash",
   "dep:h264-reader",
   "dep:wgpu",
@@ -112,8 +113,8 @@ cpu-vp9 = ["frame", "vp9", "dep:rusty_vp9"]
 cpu-hevc = ["frame", "hevc", "dep:fearless_simd", "dep:rayon"]
 
 [dependencies]
-numr = { version = "0.16.0", optional = true }
-containr = { version = "0.1", optional = true }
+numr = { version = "1.0", optional = true }
+containr = { version = "0.1.2", optional = true }
 # Driver API only, the same version and features numr enables, so one copy
 # links. vidr calls `cuMemcpy2DAsync` and stream events on numr's stream, and
 # `cuMemAlloc` for NVENC input surfaces.

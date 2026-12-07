@@ -4,10 +4,17 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-07
+
+### Added
+
+- `OutputMux::start_video`: write a video-only MP4 or MKV output with no source file or copied tracks.
+
 ### Changed
 
 - `mkv` input: accepts Matroska tracks with header-stripped or zlib frames.
 - `mkv` input: applies a Matroska crop after decode.
+- Updated dependencies to `containr 0.1.2`, `numr 1.0`, and `boostr 0.12`.
 
 ## [0.1.1] - 2026-11-06
 

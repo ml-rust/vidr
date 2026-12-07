@@ -110,6 +110,7 @@ where
     let shape = match layout {
         ConvLayout::Nchw => [1, 3, height, width],
         ConvLayout::Nhwc => [1, height, width, 3],
+        other => unreachable!("unsupported ConvLayout: {other:?}"),
     };
     let rgb = reuse_tensor(buffer, &shape, dtype, frame.y().device()).map_err(|error| {
         numr_error(
@@ -467,6 +468,7 @@ fn crop<R: Runtime>(
     let (row_dim, column_dim) = match layout {
         ConvLayout::Nchw => (2, 3),
         ConvLayout::Nhwc => (1, 2),
+        other => unreachable!("unsupported ConvLayout: {other:?}"),
     };
     rgb.narrow(row_dim, 0, height)
         .and_then(|view| view.narrow(column_dim, 0, width))
