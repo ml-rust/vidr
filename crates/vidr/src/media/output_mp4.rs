@@ -15,7 +15,7 @@ use containr::{
 };
 
 use super::clock::{Mp4Clock, Mp4Placed};
-use super::copied::{CopiedTrack, StreamClock, StreamSink, pump};
+use super::copied::{Copied, CopiedTrack, StreamClock, StreamSink};
 use super::input::Input;
 use super::plan::{
     Built, CopiedStream, Copies, MovieFacts, OutputKind, finish_refused, mux_error, plan_tracks,
@@ -37,6 +37,15 @@ const MOVIE_TARGET: u64 = 50;
 pub(super) struct Mp4Copies {
     plans: Vec<mp4::StreamCopy>,
     movie_timescale: u32,
+}
+
+impl Mp4Copies {
+    pub(super) fn video_only() -> Self {
+        Self {
+            plans: Vec::new(),
+            movie_timescale: MuxOptions::default().movie_timescale,
+        }
+    }
 }
 
 /// Plans each copied track, then dry-runs the mux.
@@ -243,7 +252,7 @@ pub(super) struct Mp4Writer<W> {
     muxer: mp4::Muxer<W>,
     video: mp4::TrackId,
     clock: Mp4Clock,
-    copies: Vec<CopiedTrack<Mp4Copy>>,
+    copies: Option<Copied<Mp4Copy>>,
     held: Option<Held>,
     max_buffer: usize,
 }
@@ -254,7 +263,7 @@ impl<W: Write + Seek> Mp4Writer<W> {
         writer: W,
         copies: Mp4Copies,
         streams: &[CopiedStream],
-        source: &Input,
+        source: Option<Input>,
         facts: MovieFacts,
         video: &VideoOutput,
     ) -> Result<Self, MediaError> {
@@ -265,14 +274,20 @@ impl<W: Write + Seek> Mp4Writer<W> {
             .add_track(video.mp4_spec(clock.timescale())?)
             .map_err(|e| mux_error(KIND, &e))?;
         apply_movie_facts(&mut muxer, facts.metadata, facts.chapters)?;
-        let mut copied = Vec::with_capacity(copies.plans.len());
-        for (copy, stream) in copies.plans.into_iter().zip(streams) {
-            let id = muxer
-                .add_track(copy.spec.clone())
-                .map_err(|e| mux_error(KIND, &e))?;
-            let packets = source.track_packets(stream.track_id)?;
-            copied.push(CopiedTrack::new(packets, Mp4Copy { copy, id }));
-        }
+        let copied = match source {
+            Some(source) => {
+                let mut tracks = Vec::with_capacity(copies.plans.len());
+                for (copy, stream) in copies.plans.into_iter().zip(streams) {
+                    let id = muxer
+                        .add_track(copy.spec.clone())
+                        .map_err(|e| mux_error(KIND, &e))?;
+                    let packets = source.track_packets(stream.track_id)?;
+                    tracks.push(CopiedTrack::new(packets, Mp4Copy { copy, id }));
+                }
+                Some(Copied::new(source, tracks))
+            }
+            None => None,
+        };
         Ok(Self {
             muxer,
             video: video_id,
@@ -285,12 +300,7 @@ impl<W: Write + Seek> Mp4Writer<W> {
 
     /// Takes `packet`, writes the packet before it, and copies the streams up
     /// to that packet's decode time.
-    pub(super) fn write_video(
-        &mut self,
-        packet: &EncodedPacket,
-        source: &mut Input,
-        buffer: &mut Vec<u8>,
-    ) -> Result<(), MediaError> {
+    pub(super) fn write_video(&mut self, packet: &EncodedPacket) -> Result<(), MediaError> {
         let placed = self.clock.place(packet)?;
         let mut up_to = None;
         let mut data = Vec::new();
@@ -307,7 +317,7 @@ impl<W: Write + Seek> Mp4Writer<W> {
             sync: packet.keyframe,
         });
         match up_to {
-            Some(up_to) => self.copy_pending(up_to, source, buffer),
+            Some(up_to) => self.copy_pending(up_to),
             None => Ok(()),
         }
     }
@@ -335,19 +345,11 @@ impl<W: Write + Seek> Mp4Writer<W> {
     }
 
     /// Copies every packet that decodes at or before `up_to` seconds.
-    pub(super) fn copy_pending(
-        &mut self,
-        up_to: Rational,
-        source: &mut Input,
-        buffer: &mut Vec<u8>,
-    ) -> Result<(), MediaError> {
-        pump(
-            &mut self.copies,
-            &mut self.muxer,
-            source,
-            buffer,
-            Some(up_to),
-        )
+    pub(super) fn copy_pending(&mut self, up_to: Rational) -> Result<(), MediaError> {
+        if let Some(copies) = &mut self.copies {
+            copies.pump(&mut self.muxer, Some(up_to))?;
+        }
+        Ok(())
     }
 
     /// The packet bytes in memory: the muxer's, and the held packet's.
@@ -365,16 +367,14 @@ impl<W: Write + Seek> Mp4Writer<W> {
 impl<W: Read + Write + Seek> Mp4Writer<W> {
     /// Writes the last video packet with its duration, every copied packet
     /// left, the edit list, and `moov`.
-    pub(super) fn finish(
-        mut self,
-        source: &mut Input,
-        buffer: &mut Vec<u8>,
-    ) -> Result<W, MediaError> {
+    pub(super) fn finish(mut self) -> Result<W, MediaError> {
         let Some(held) = self.held.take() else {
             return Err(MediaError::NoVideoPackets { output: KIND });
         };
         self.write_held(&held, Some(held.placed.duration))?;
-        pump(&mut self.copies, &mut self.muxer, source, buffer, None)?;
+        if let Some(copies) = &mut self.copies {
+            copies.pump(&mut self.muxer, None)?;
+        }
         if let Some(edits) = self.clock.edit_list() {
             self.muxer
                 .set_edit_list(self.video, &edits)

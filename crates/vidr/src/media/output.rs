@@ -12,7 +12,7 @@ use super::input::Input;
 use super::output_mkv::MkvWriter;
 #[cfg(feature = "mp4")]
 use super::output_mp4::Mp4Writer;
-use super::plan::{Copies, CopyPlan, MovieFacts};
+use super::plan::{CopiedStream, Copies, CopyPlan, MovieFacts, OutputKind, video_only};
 use super::video::VideoOutput;
 use crate::encode::EncodedPacket;
 use crate::error::MediaError;
@@ -34,8 +34,6 @@ enum Writer<W> {
 #[derive(Debug)]
 pub struct OutputMux<W> {
     writer: Writer<W>,
-    source: Input,
-    buffer: Vec<u8>,
 }
 
 impl<W: Write + Seek + Read> OutputMux<W> {
@@ -47,29 +45,63 @@ impl<W: Write + Seek + Read> OutputMux<W> {
     /// [`MediaError::Mux`] for a failed write or a buffer bound containr
     /// refuses.
     pub fn start(writer: W, plan: CopyPlan, video: VideoOutput) -> Result<Self, MediaError> {
-        video.check()?;
         let facts = MovieFacts {
             metadata: plan.metadata,
             chapters: plan.chapters,
             max_buffer: plan.max_buffer,
         };
-        let streams = plan.streams;
-        let source = plan.source;
-        let writer = match plan.copies {
+        Self::start_inner(
+            writer,
+            plan.copies,
+            &plan.streams,
+            Some(plan.source),
+            facts,
+            &video,
+        )
+    }
+
+    /// Writes the start of a video-only file of `kind` on `writer`, which must
+    /// start empty. No source file is read and no other tracks are copied.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::OutputNotEnabled`] when `kind`'s feature is off,
+    /// [`MediaError::VideoOutput`] for a field out of range, and
+    /// [`MediaError::Mux`] for a failed write.
+    pub fn start_video(
+        writer: W,
+        kind: OutputKind,
+        video: VideoOutput,
+    ) -> Result<Self, MediaError> {
+        let copies = video_only(kind)?;
+        let facts = MovieFacts {
+            metadata: Vec::new(),
+            chapters: Vec::new(),
+            max_buffer: None,
+        };
+        Self::start_inner(writer, copies, &[], None, facts, &video)
+    }
+
+    fn start_inner(
+        writer: W,
+        copies: Copies,
+        streams: &[CopiedStream],
+        source: Option<Input>,
+        facts: MovieFacts,
+        video: &VideoOutput,
+    ) -> Result<Self, MediaError> {
+        video.check()?;
+        let writer = match copies {
             #[cfg(feature = "mp4")]
             Copies::Mp4(copies) => Writer::Mp4(Box::new(Mp4Writer::start(
-                writer, copies, &streams, &source, facts, &video,
+                writer, copies, streams, source, facts, video,
             )?)),
             #[cfg(feature = "mkv")]
             Copies::Mkv(copies) => Writer::Mkv(Box::new(MkvWriter::start(
-                writer, copies, &streams, &source, facts, &video,
+                writer, copies, streams, source, facts, video,
             )?)),
         };
-        Ok(Self {
-            writer,
-            source,
-            buffer: Vec::new(),
-        })
+        Ok(Self { writer })
     }
 
     /// Takes the next encoded packet, in decode order, and copies the other
@@ -83,9 +115,9 @@ impl<W: Write + Seek + Read> OutputMux<W> {
     pub fn write_video(&mut self, packet: &EncodedPacket) -> Result<(), MediaError> {
         match &mut self.writer {
             #[cfg(feature = "mp4")]
-            Writer::Mp4(writer) => writer.write_video(packet, &mut self.source, &mut self.buffer),
+            Writer::Mp4(writer) => writer.write_video(packet),
             #[cfg(feature = "mkv")]
-            Writer::Mkv(writer) => writer.write_video(packet, &mut self.source, &mut self.buffer),
+            Writer::Mkv(writer) => writer.write_video(packet),
         }
     }
 
@@ -99,9 +131,9 @@ impl<W: Write + Seek + Read> OutputMux<W> {
     pub fn copy_pending(&mut self, up_to: Rational) -> Result<(), MediaError> {
         match &mut self.writer {
             #[cfg(feature = "mp4")]
-            Writer::Mp4(writer) => writer.copy_pending(up_to, &mut self.source, &mut self.buffer),
+            Writer::Mp4(writer) => writer.copy_pending(up_to),
             #[cfg(feature = "mkv")]
-            Writer::Mkv(writer) => writer.copy_pending(up_to, &mut self.source, &mut self.buffer),
+            Writer::Mkv(writer) => writer.copy_pending(up_to),
         }
     }
 
@@ -133,12 +165,12 @@ impl<W: Write + Seek + Read> OutputMux<W> {
     ///
     /// [`MediaError::NoVideoPackets`] when no packet came, and as
     /// [`OutputMux::write_video`].
-    pub fn finish(mut self) -> Result<W, MediaError> {
+    pub fn finish(self) -> Result<W, MediaError> {
         match self.writer {
             #[cfg(feature = "mp4")]
-            Writer::Mp4(writer) => writer.finish(&mut self.source, &mut self.buffer),
+            Writer::Mp4(writer) => writer.finish(),
             #[cfg(feature = "mkv")]
-            Writer::Mkv(writer) => writer.finish(&mut self.source, &mut self.buffer),
+            Writer::Mkv(writer) => writer.finish(),
         }
     }
 }

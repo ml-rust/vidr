@@ -63,38 +63,66 @@ impl<C: StreamClock> CopiedTrack<C> {
     }
 }
 
-/// Writes copied packets in decode time order, up to and including `up_to`.
-/// `None` writes every packet left.
-pub(super) fn pump<M, C: StreamSink<M>>(
-    tracks: &mut [CopiedTrack<C>],
-    muxer: &mut M,
-    source: &mut Input,
-    buffer: &mut Vec<u8>,
-    up_to: Option<Rational>,
-) -> Result<(), MediaError> {
-    loop {
-        let mut earliest: Option<(usize, Rational)> = None;
-        for (slot, track) in tracks.iter_mut().enumerate() {
-            let Some(time) = track.head_time(source)? else {
-                continue;
-            };
-            if earliest.is_none_or(|(_, best)| time < best) {
-                earliest = Some((slot, time));
+/// Every copied track of a running output, with the source handle and scratch
+/// buffer used to read packets lazily.
+#[derive(Debug)]
+pub(super) struct Copied<C> {
+    source: Input,
+    tracks: Vec<CopiedTrack<C>>,
+    buffer: Vec<u8>,
+}
+
+impl<C> Copied<C> {
+    pub(super) fn new(source: Input, tracks: Vec<CopiedTrack<C>>) -> Self {
+        Self {
+            source,
+            tracks,
+            buffer: Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "mkv")]
+    pub(super) fn read_attachment(
+        &mut self,
+        attachment: &containr::mkv::Attachment,
+    ) -> Result<Vec<u8>, MediaError> {
+        self.source.read_attachment(attachment)
+    }
+
+    /// Writes copied packets in decode time order, up to and including `up_to`.
+    /// `None` writes every packet left.
+    pub(super) fn pump<M>(
+        &mut self,
+        muxer: &mut M,
+        up_to: Option<Rational>,
+    ) -> Result<(), MediaError>
+    where
+        C: StreamSink<M>,
+    {
+        loop {
+            let mut earliest: Option<(usize, Rational)> = None;
+            for (slot, track) in self.tracks.iter_mut().enumerate() {
+                let Some(time) = track.head_time(&self.source)? else {
+                    continue;
+                };
+                if earliest.is_none_or(|(_, best)| time < best) {
+                    earliest = Some((slot, time));
+                }
             }
+            let Some((slot, time)) = earliest else {
+                return Ok(());
+            };
+            if up_to.is_some_and(|limit| time > limit) {
+                return Ok(());
+            }
+            let Some(track) = self.tracks.get_mut(slot) else {
+                return Ok(());
+            };
+            let Some(packet) = track.head.take() else {
+                return Ok(());
+            };
+            self.source.read_packet_into(&packet, &mut self.buffer)?;
+            track.stream.write(muxer, &packet, &self.buffer)?;
         }
-        let Some((slot, time)) = earliest else {
-            return Ok(());
-        };
-        if up_to.is_some_and(|limit| time > limit) {
-            return Ok(());
-        }
-        let Some(track) = tracks.get_mut(slot) else {
-            return Ok(());
-        };
-        let Some(packet) = track.head.take() else {
-            return Ok(());
-        };
-        source.read_packet_into(&packet, buffer)?;
-        track.stream.write(muxer, &packet, buffer)?;
     }
 }
