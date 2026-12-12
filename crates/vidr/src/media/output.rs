@@ -7,6 +7,8 @@
 
 use std::io::{Read, Seek, Write};
 
+use containr::{Chapter, MetadataItem};
+
 use super::input::Input;
 #[cfg(feature = "mkv")]
 use super::output_mkv::MkvWriter;
@@ -73,10 +75,31 @@ impl<W: Write + Seek + Read> OutputMux<W> {
         kind: OutputKind,
         video: VideoOutput,
     ) -> Result<Self, MediaError> {
+        Self::start_video_with_facts(writer, kind, video, Vec::new(), Vec::new())
+    }
+
+    /// Writes the start of a video-only file of `kind` on `writer` with global
+    /// `metadata` and `chapters`. `chapters` must have positive timescales and
+    /// strictly increasing start timestamps.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::OutputNotEnabled`] when `kind`'s feature is off,
+    /// [`MediaError::VideoOutput`] for a field out of range,
+    /// [`MediaError::StreamRefused`] for invalid chapter timestamps or metadata,
+    /// and [`MediaError::Mux`] for a failed write.
+    pub fn start_video_with_facts(
+        writer: W,
+        kind: OutputKind,
+        video: VideoOutput,
+        metadata: Vec<MetadataItem>,
+        chapters: Vec<Chapter>,
+    ) -> Result<Self, MediaError> {
+        check_chapter_timestamps(kind, &chapters)?;
         let copies = video_only(kind)?;
         let facts = MovieFacts {
-            metadata: Vec::new(),
-            chapters: Vec::new(),
+            metadata,
+            chapters,
             max_buffer: None,
         };
         Self::start_inner(writer, copies, &[], None, facts, &video)
@@ -173,4 +196,31 @@ impl<W: Write + Seek + Read> OutputMux<W> {
             Writer::Mkv(writer) => writer.finish(),
         }
     }
+}
+
+fn check_chapter_timestamps(kind: OutputKind, chapters: &[Chapter]) -> Result<(), MediaError> {
+    let mut prev_ns: Option<u128> = None;
+    for (idx, ch) in chapters.iter().enumerate() {
+        if ch.timescale == 0 {
+            return Err(MediaError::StreamRefused {
+                output: kind,
+                stream: "the chapters".to_owned(),
+                use_instead: None,
+                message: format!("chapter {idx} has timescale 0; expected a positive timescale"),
+            });
+        }
+        let start_ns = u128::from(ch.start) * 1_000_000_000 / u128::from(ch.timescale);
+        if prev_ns.is_some_and(|prev| start_ns <= prev) {
+            return Err(MediaError::StreamRefused {
+                output: kind,
+                stream: "the chapters".to_owned(),
+                use_instead: None,
+                message: format!(
+                    "chapter {idx} start ({start_ns} ns) is not strictly after the previous chapter"
+                ),
+            });
+        }
+        prev_ns = Some(start_ns);
+    }
+    Ok(())
 }
