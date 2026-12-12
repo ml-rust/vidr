@@ -54,8 +54,9 @@ use std::sync::Arc;
 
 use ::rav1r::prelude::{
     ChromaSamplePosition, ChromaSampling, ColorDescription, ColorPrimaries, Config, Context,
-    EncoderConfig, EncoderStatus, Frame, FrameType, MatrixCoefficients, Pixel, PixelRange,
-    Rational as LibraryRational, SceneDetectionSpeed, TransferCharacteristics,
+    EncoderConfig, EncoderStatus, Frame, FrameParameters, FrameType, FrameTypeOverride,
+    MatrixCoefficients, Pixel, PixelRange, Rational as LibraryRational, SceneDetectionSpeed,
+    TransferCharacteristics,
 };
 use numr::dtype::DType;
 use numr::runtime::Runtime;
@@ -152,10 +153,10 @@ impl Session {
     }
 
     /// Copies the host frame to a new rav1r frame, and sends it.
-    fn send(&mut self, host: &HostFrame) -> Result<(), EncoderStatus> {
+    fn send(&mut self, host: &HostFrame, force_keyframe: bool) -> Result<(), EncoderStatus> {
         match self {
-            Self::Eight(context) => send_frame(context, host),
-            Self::Ten(context) => send_frame(context, host),
+            Self::Eight(context) => send_frame(context, host, force_keyframe),
+            Self::Ten(context) => send_frame(context, host, force_keyframe),
         }
     }
 
@@ -176,14 +177,26 @@ impl Session {
     }
 }
 
-fn send_frame<T: Pixel>(context: &mut Context<T>, host: &HostFrame) -> Result<(), EncoderStatus> {
+fn send_frame<T: Pixel>(
+    context: &mut Context<T>,
+    host: &HostFrame,
+    force_keyframe: bool,
+) -> Result<(), EncoderStatus> {
     let planes = host.planes();
     let sample = host.format().bytes_per_sample();
     let mut frame = context.new_frame();
     frame.planes[0].copy_from_raw_u8(planes.y, planes.y_stride, sample);
     frame.planes[1].copy_from_raw_u8(planes.u, planes.u_stride, sample);
     frame.planes[2].copy_from_raw_u8(planes.v, planes.v_stride, sample);
-    context.send_frame(frame)
+    if force_keyframe {
+        let params = FrameParameters {
+            frame_type_override: FrameTypeOverride::Key,
+            ..FrameParameters::default()
+        };
+        context.send_frame((frame, params))
+    } else {
+        context.send_frame(frame)
+    }
 }
 
 fn receive_output<T: Pixel>(context: &mut Context<T>) -> Result<Output, EncoderStatus> {
@@ -245,27 +258,80 @@ where
         result
     }
 
-    /// Refuses a frame whose size or format differs from the config.
-    fn check_host_frame(&self) -> Result<(), EncodeError> {
-        let (width, height) = (self.host.width(), self.host.height());
-        let matches = width == self.config.width as usize
-            && height == self.config.height as usize
-            && self.host.format() == self.config.format;
-        if matches {
-            return Ok(());
+    /// Encodes a pre-converted [`HostFrame`] directly without touching `numr::Tensor`,
+    /// preserving variable `duration` on emitted packets for VFR recording.
+    ///
+    /// Returns any [`EncodedPacket`] items ready so far; call [`Self::flush_packets`]
+    /// (or [`Encoder::flush`] + [`Encoder::receive`]) at end of stream.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncodeError`] on invalid timing, mismatched frame dimensions/format,
+    /// encode after flush, or internal `rav1r` failure.
+    pub fn send_host(
+        &mut self,
+        frame: &HostFrame,
+        pts: i64,
+        duration: i64,
+        force_keyframe: bool,
+    ) -> Result<Vec<EncodedPacket>, EncodeError> {
+        self.validate_send_timing(pts, duration)?;
+        check_host_frame_against(&self.config, frame)?;
+        let result = self.encode_host(frame, pts, duration, force_keyframe);
+        if result.is_ok() {
+            self.last_pts = Some(pts);
         }
-        Err(EncodeError::SurfaceMismatch {
-            plane: "luma",
-            expected: format!(
-                "[{}, {}] in {}",
-                self.config.height, self.config.width, self.config.format
-            ),
-            found: format!("[{height}, {width}] in {}", self.host.format()),
-        })
+        self.keep_error(result)?;
+        Ok(self.packets.drain(..).collect())
+    }
+
+    /// Flushes remaining buffered frames and returns all remaining [`EncodedPacket`] items.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EncodeError`] if flushing or encoding fails.
+    pub fn flush_packets(&mut self) -> Result<Vec<EncodedPacket>, EncodeError> {
+        self.flush()?;
+        Ok(self.packets.drain(..).collect())
+    }
+
+    fn validate_send_timing(&self, pts: i64, duration: i64) -> Result<(), EncodeError> {
+        if self.flushed {
+            return Err(EncodeError::AfterFlush { pts });
+        }
+        self.stored_error()?;
+        if duration <= 0 {
+            return Err(EncodeError::NonPositiveDuration { pts, duration });
+        }
+        if let Some(previous) = self.last_pts
+            && pts <= previous
+        {
+            return Err(EncodeError::PtsNotIncreasing { pts, previous });
+        }
+        Ok(())
+    }
+
+    fn encode_host(
+        &mut self,
+        frame: &HostFrame,
+        pts: i64,
+        duration: i64,
+        force_keyframe: bool,
+    ) -> Result<(), EncodeError> {
+        self.session.send(frame, force_keyframe).map_err(|status| {
+            software(
+                "Context::send_frame",
+                format!("the frame at pts {pts}"),
+                status,
+            )
+        })?;
+        self.pending.push_back((pts, duration));
+        self.clock.push(pts, duration);
+        self.drain()
     }
 
     fn encode(&mut self, pts: i64, duration: i64) -> Result<(), EncodeError> {
-        self.session.send(&self.host).map_err(|status| {
+        self.session.send(&self.host, false).map_err(|status| {
             software(
                 "Context::send_frame",
                 format!("the frame at pts {pts}"),
@@ -344,6 +410,21 @@ where
             None => Ok(()),
         }
     }
+}
+
+fn check_host_frame_against(config: &EncodeConfig, host: &HostFrame) -> Result<(), EncodeError> {
+    let (width, height) = (host.width(), host.height());
+    let matches = width == config.width as usize
+        && height == config.height as usize
+        && host.format() == config.format;
+    if matches {
+        return Ok(());
+    }
+    Err(EncodeError::SurfaceMismatch {
+        plane: "luma",
+        expected: format!("[{}, {}] in {}", config.height, config.width, config.format),
+        found: format!("[{height}, {width}] in {}", host.format()),
+    })
 }
 
 fn software(call: &'static str, input: String, status: EncoderStatus) -> EncodeError {
@@ -621,20 +702,9 @@ where
         pts: i64,
         duration: i64,
     ) -> Result<(), EncodeError> {
-        if self.flushed {
-            return Err(EncodeError::AfterFlush { pts });
-        }
-        self.stored_error()?;
-        if duration <= 0 {
-            return Err(EncodeError::NonPositiveDuration { pts, duration });
-        }
-        if let Some(previous) = self.last_pts
-            && pts <= previous
-        {
-            return Err(EncodeError::PtsNotIncreasing { pts, previous });
-        }
+        self.validate_send_timing(pts, duration)?;
         download_planes(frame, &mut self.host)?;
-        self.check_host_frame()?;
+        check_host_frame_against(&self.config, &self.host)?;
         let result = self.encode(pts, duration);
         if result.is_ok() {
             self.last_pts = Some(pts);
