@@ -491,6 +491,12 @@ fn library_config(config: &EncodeConfig) -> Result<Config, EncodeError> {
     settings.speed_settings.scene_detection_mode = SceneDetectionSpeed::None;
     if low_lookahead {
         settings.speed_settings.rdo_lookahead_frames = 1;
+        if config.width >= 640 && config.height >= 480 {
+            let cpus = std::thread::available_parallelism()
+                .map(std::num::NonZeroUsize::get)
+                .unwrap_or(4);
+            settings.tiles = cpus.clamp(1, 16);
+        }
     }
 
     let library = Config::new().with_encoder_config(settings);
