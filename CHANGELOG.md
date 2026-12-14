@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-14
+
+### Added
+
+- `OutputMux::start_video_with_facts` writes a video-only MP4 or MKV output with global metadata and validated chapters.
+- `Rav1rEncoder::send_host` and `Rav1rEncoder::flush_packets` encode host frames directly with per-frame durations and forced keyframes for variable frame rate recording.
+- `vidr::frame::rgba8_to_nv12_into` converts RGBA8 buffers to NV12 host frames using fixed-point BT.601 or BT.709 coefficients without GPU copies.
+
+### Changed
+
+- `Rav1rEncoder` enables tile threading up to 16 tiles in low-latency mode for frames at least 640x480 pixels.
+- `vidr::media` re-exports `containr` chapter and metadata types (`Chapter`, `ChapterSource`, `MetadataData`, `MetadataItem`, `MetadataKey`, `MetadataScope`).
+
 ## [0.1.2] - 2026-12-07
 
 ### Added
