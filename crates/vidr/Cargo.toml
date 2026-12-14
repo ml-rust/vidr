@@ -128,9 +128,9 @@ libloading = { version = "0.9", optional = true }
 # Vulkan bindings, the version wgpu-hal uses, so one copy links.
 ash = { version = "0.38", optional = true }
 # The version numr uses, so `wgpu::Device` and `wgpu::Buffer` are one type.
-wgpu = { version = "30.0", optional = true }
+wgpu = { version = "31.0", optional = true }
 # SPS, PPS, and slice headers for Vulkan's `StdVideo` structures.
-h264-reader = { version = "0.9", optional = true }
+h264-reader = { version = "0.10", optional = true }
 dav1d = { version = "0.12", optional = true }
 openh264 = { version = "0.9", optional = true, default-features = false }
 rav1r = { version = "0.1", optional = true, default-features = false, features = [
