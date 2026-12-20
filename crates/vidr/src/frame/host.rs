@@ -150,6 +150,41 @@ impl HostFrame {
             height: self.height,
         }
     }
+
+    /// Resizes internal I420 buffers for an `NV12` frame of `width x height` pixels,
+    /// reusing existing heap capacity when the size fits.
+    ///
+    /// # Errors
+    ///
+    /// - [`FrameError::HostFrameSize`] when `width` or `height` is zero or exceeds `u32::MAX`.
+    /// - [`FrameError::OddRgbSize`] when `width` or `height` is odd.
+    pub fn prepare_nv12(&mut self, width: usize, height: usize) -> Result<(), FrameError> {
+        let _ = host_display(width, height)?;
+        if !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(FrameError::OddRgbSize { width, height });
+        }
+        let layout = HostLayout::new(PixelFormat::Nv12, width, height)?;
+        let y_bytes = layout
+            .height
+            .checked_mul(layout.luma_row)
+            .ok_or(FrameError::HostFrameSize { width, height })?;
+        let chroma_bytes = layout
+            .chroma_height
+            .checked_mul(layout.chroma_row)
+            .ok_or(FrameError::HostFrameSize { width, height })?;
+        self.y.resize(y_bytes, 0);
+        self.u.resize(chroma_bytes, 0);
+        self.v.resize(chroma_bytes, 0);
+        self.width = width;
+        self.height = height;
+        self.format = PixelFormat::Nv12;
+        Ok(())
+    }
+
+    /// Mutable slices for `(y, u, v)` host planes.
+    pub(super) fn planes_mut(&mut self) -> (&mut [u8], &mut [u8], &mut [u8]) {
+        (&mut self.y, &mut self.u, &mut self.v)
+    }
 }
 
 impl Default for HostFrame {

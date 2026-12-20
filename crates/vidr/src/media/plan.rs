@@ -255,6 +255,41 @@ pub fn plan_copy(input: &mut Input, kind: OutputKind) -> Result<CopyPlan, MediaE
     })
 }
 
+/// An empty copy plan for a video-only output of `kind`.
+pub(super) fn video_only(kind: OutputKind) -> Result<Copies, MediaError> {
+    kind.check_enabled()?;
+    match kind {
+        OutputKind::Mp4 => video_only_mp4(),
+        OutputKind::Mkv => video_only_mkv(),
+    }
+}
+
+#[cfg(feature = "mp4")]
+fn video_only_mp4() -> Result<Copies, MediaError> {
+    Ok(Copies::Mp4(Mp4Copies::video_only()))
+}
+
+#[cfg(not(feature = "mp4"))]
+fn video_only_mp4() -> Result<Copies, MediaError> {
+    Err(MediaError::OutputNotEnabled {
+        kind: OutputKind::Mp4,
+        feature: "mp4",
+    })
+}
+
+#[cfg(feature = "mkv")]
+fn video_only_mkv() -> Result<Copies, MediaError> {
+    Ok(Copies::Mkv(MkvCopies::video_only()))
+}
+
+#[cfg(not(feature = "mkv"))]
+fn video_only_mkv() -> Result<Copies, MediaError> {
+    Err(MediaError::OutputNotEnabled {
+        kind: OutputKind::Mkv,
+        feature: "mkv",
+    })
+}
+
 #[cfg(feature = "mp4")]
 fn build_mp4(input: &mut Input, copied: &[Track], main: u32) -> Result<Built, MediaError> {
     output_mp4::build(input, copied, main)

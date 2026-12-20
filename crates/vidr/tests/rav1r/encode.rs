@@ -9,7 +9,7 @@ use vidr::encode::{
     RateControl, Tuning,
 };
 use vidr::{
-    Dimensions, DurationHints, EncodeError, FrameRoute, FrameTiming, Geometry, Rotation,
+    Dimensions, DurationHints, EncodeError, FrameRoute, FrameTiming, Geometry, Rational, Rotation,
     SampleAspectRatio, StreamFacts, check_output,
 };
 
@@ -296,4 +296,183 @@ fn a_frame_unlike_the_config_is_refused() {
     assert_eq!(encoder.flush(), Ok(()));
     assert!(encoder.receive().is_some(), "no packet for the frame");
     assert!(encoder.receive().is_none(), "a second packet for one frame");
+}
+
+#[test]
+fn send_host_vfr_p1_low_latency_preserves_variable_durations_and_keyframes() {
+    let time_base = Rational::new(1, 1000).unwrap();
+    let frame_rate = Rational::new(30, 1).unwrap();
+    let mut config = EncodeConfig::new(
+        EncodeCodec::Av1,
+        64,
+        64,
+        PixelFormat::Nv12,
+        frame_rate,
+        time_base,
+    );
+    config.preset = vidr::encode::Preset::P1;
+    config.tuning = Tuning::LowLatency;
+    config.b_frames = 0;
+    config.gop_length = 60;
+
+    let mut encoder = Rav1rEncoder::<CpuRuntime>::new(config)
+        .unwrap_or_else(|error| panic!("Rav1rEncoder::new: {error}"));
+    let mut host = vidr::frame::HostFrame::new();
+
+    let schedule = [
+        (0_i64, 33_i64, true, 16_u8),
+        (33, 500, false, 64),
+        (533, 33, true, 128),
+        (566, 250, false, 200),
+    ];
+    let mut packets = Vec::new();
+    for &(pts, dur, force_kf, shade) in &schedule {
+        let mut rgba = Vec::with_capacity(64 * 64 * 4);
+        for _ in 0..(64 * 64) {
+            rgba.extend_from_slice(&[shade, shade / 2, 255 - shade, 255]);
+        }
+        vidr::frame::rgba8_to_nv12_into(&rgba, 64, 64, vidr::frame::ColorMatrix::Bt709, &mut host)
+            .unwrap_or_else(|error| panic!("rgba8_to_nv12_into: {error}"));
+        let ready = encoder
+            .send_host(&host, pts, dur, force_kf)
+            .unwrap_or_else(|error| panic!("send_host pts={pts}: {error}"));
+        packets.extend(ready);
+    }
+    let tail = encoder
+        .flush_packets()
+        .unwrap_or_else(|error| panic!("flush_packets: {error}"));
+    packets.extend(tail);
+
+    assert_eq!(packets.len(), schedule.len());
+    for (packet, &(pts, dur, force_kf, _)) in packets.iter().zip(&schedule) {
+        assert_eq!(packet.pts, pts);
+        assert_eq!(packet.duration, dur);
+        if force_kf {
+            assert!(packet.keyframe, "expected forced keyframe at pts={pts}");
+        }
+    }
+    assert!(encoder.config_record().is_some());
+}
+
+#[cfg(all(feature = "mp4", feature = "mkv"))]
+#[test]
+fn send_host_vfr_round_trips_through_output_mux_with_chapters() {
+    use vidr::media::{Chapter, ChapterSource, Input, OutputKind, OutputMux, VideoOutput};
+
+    let time_base = Rational::new(1, 1000).unwrap();
+    let frame_rate = Rational::new(30, 1).unwrap();
+    let mut config = EncodeConfig::new(
+        EncodeCodec::Av1,
+        64,
+        64,
+        PixelFormat::Nv12,
+        frame_rate,
+        time_base,
+    );
+    config.preset = vidr::encode::Preset::P1;
+    config.tuning = Tuning::LowLatency;
+    config.b_frames = 0;
+    config.gop_length = 60;
+
+    let mut encoder = Rav1rEncoder::<CpuRuntime>::new(config)
+        .unwrap_or_else(|error| panic!("Rav1rEncoder::new: {error}"));
+    let mut host = vidr::frame::HostFrame::new();
+    let schedule = [
+        (0_i64, 33_i64, true, 20_u8),
+        (33, 500, false, 120),
+        (533, 150, true, 220),
+    ];
+    let mut packets = Vec::new();
+    for &(pts, dur, force_kf, shade) in &schedule {
+        let mut rgba = Vec::with_capacity(64 * 64 * 4);
+        for _ in 0..(64 * 64) {
+            rgba.extend_from_slice(&[shade, 100, 255 - shade, 255]);
+        }
+        vidr::frame::rgba8_to_nv12_into(&rgba, 64, 64, vidr::frame::ColorMatrix::Bt709, &mut host)
+            .unwrap_or_else(|error| panic!("rgba8_to_nv12_into: {error}"));
+        packets.extend(
+            encoder
+                .send_host(&host, pts, dur, force_kf)
+                .unwrap_or_else(|error| panic!("send_host: {error}")),
+        );
+    }
+    packets.extend(
+        encoder
+            .flush_packets()
+            .unwrap_or_else(|error| panic!("flush_packets: {error}")),
+    );
+    let av1c = encoder
+        .config_record()
+        .unwrap_or_else(|| panic!("missing av1C config record"))
+        .to_vec();
+
+    let chapters = vec![
+        Chapter {
+            start: 0,
+            duration: Some(533),
+            timescale: 1_000,
+            title: "Start".to_owned(),
+            source: ChapterSource::Chpl,
+        },
+        Chapter {
+            start: 533,
+            duration: Some(150),
+            timescale: 1_000,
+            title: "Finish".to_owned(),
+            source: ChapterSource::Chpl,
+        },
+    ];
+
+    for kind in [OutputKind::Mp4, OutputKind::Mkv] {
+        let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("rav1r_vfr_chapters.{}", kind.extension()));
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap_or_else(|error| panic!("open {}: {error}", path.display()));
+        let video = VideoOutput::new(EncodeCodec::Av1, av1c.clone(), 64, 64, time_base);
+        let mut mux =
+            OutputMux::start_video_with_facts(file, kind, video, Vec::new(), chapters.clone())
+                .unwrap_or_else(|error| panic!("start_video_with_facts {kind}: {error}"));
+        for packet in &packets {
+            mux.write_video(packet)
+                .unwrap_or_else(|error| panic!("write_video {kind}: {error}"));
+        }
+        mux.finish()
+            .unwrap_or_else(|error| panic!("finish {kind}: {error}"));
+
+        let input = Input::open(&path)
+            .unwrap_or_else(|error| panic!("Input::open {}: {error}", path.display()));
+        let read_chapters = match &input {
+            Input::Mp4 { demuxer, .. } => demuxer.chapters(),
+            Input::Mkv { demuxer, .. } => demuxer.chapters(),
+            _ => panic!("unexpected input variant for {kind}"),
+        };
+        match kind {
+            OutputKind::Mp4 => {
+                let chpl: Vec<&str> = read_chapters
+                    .iter()
+                    .filter(|chapter| matches!(chapter.source, ChapterSource::Chpl))
+                    .map(|chapter| chapter.title.as_str())
+                    .collect();
+                let track: Vec<&str> = read_chapters
+                    .iter()
+                    .filter(|chapter| matches!(chapter.source, ChapterSource::Track(_)))
+                    .map(|chapter| chapter.title.as_str())
+                    .collect();
+                assert_eq!(chpl, ["Start", "Finish"], "{kind}: chpl chapters");
+                assert_eq!(track, ["Start", "Finish"], "{kind}: track chapters");
+            }
+            OutputKind::Mkv => {
+                let titles: Vec<&str> = read_chapters
+                    .iter()
+                    .map(|chapter| chapter.title.as_str())
+                    .collect();
+                assert_eq!(titles, ["Start", "Finish"], "{kind}: chapters");
+            }
+        }
+    }
 }

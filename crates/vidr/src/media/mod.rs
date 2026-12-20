@@ -21,7 +21,10 @@ mod plan;
 mod pump;
 mod video;
 
-pub use containr::{ContainerColour, Language, Track, TrackKind};
+pub use containr::{
+    Chapter, ChapterSource, ContainerColour, Language, MetadataData, MetadataItem, MetadataKey,
+    MetadataScope, Track, TrackKind,
+};
 pub use facts::{DecodeConfig, read_stream_facts, read_track_facts};
 pub use input::Input;
 pub use output::OutputMux;

@@ -319,6 +319,7 @@ pub(crate) fn rgb_tensor<R: Runtime<DType = DType>>(
             }
             Tensor::<R>::from_slice(&planar, &[1, 3, height, width], device)
         }
+        other => unreachable!("unsupported ConvLayout: {other:?}"),
     };
     made.unwrap_or_else(|error| panic!("RGB upload: {error}"))
 }
@@ -375,6 +376,7 @@ pub(crate) fn rgb_shape(width: usize, height: usize, layout: ConvLayout) -> [usi
     match layout {
         ConvLayout::Nchw => [1, 3, height, width],
         ConvLayout::Nhwc => [1, height, width, 3],
+        other => unreachable!("unsupported ConvLayout: {other:?}"),
     }
 }
 

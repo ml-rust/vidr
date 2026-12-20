@@ -97,6 +97,7 @@ fn resized(
     let shape = match layout {
         ConvLayout::Nchw => [1, 3, height, width],
         ConvLayout::Nhwc => [1, height, width, 3],
+        other => unreachable!("unsupported ConvLayout: {other:?}"),
     };
     if image.shape() == shape {
         return image;

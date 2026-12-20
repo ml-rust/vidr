@@ -11,9 +11,12 @@
 
 mod convert;
 mod host;
+mod rgba;
 
 pub use crate::decode::PlaneForm;
 pub use convert::{OutputPlanes, from_rgb, reuse_tensor, to_rgb, to_rgb_reusing};
 pub use host::{
     HostFrame, HostPlanes, download_planes, download_route, upload_planes, upload_route,
 };
+pub use numr::ops::ColorMatrix;
+pub use rgba::rgba8_to_nv12_into;

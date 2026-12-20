@@ -107,6 +107,7 @@ impl fmt::Display for FrameError {
                 let needed = match layout {
                     ConvLayout::Nchw => "[1, 3, H, W]",
                     ConvLayout::Nhwc => "[1, H, W, 3]",
+                    _ => "a supported 4-D RGB layout",
                 };
                 write!(
                     f,
