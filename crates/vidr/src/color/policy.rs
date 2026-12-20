@@ -5,19 +5,13 @@
 
 use numr::ops::{ChromaSiting, ColorMatrix, YuvSpec};
 
-use crate::decode::{ColorFacts, MATRIX_UNSPECIFIED, PRIMARIES_UNSPECIFIED, TRANSFER_UNSPECIFIED};
+use super::hdr::{HdrParams, ToneMapOperator};
+use crate::decode::{
+    ColorFacts, ColorPrimaries, ColorTransfer, MATRIX_BT709, MATRIX_BT2020_CL, MATRIX_BT2020_NCL,
+    MATRIX_UNSPECIFIED, PRIMARIES_BT709, PRIMARIES_BT2020, PRIMARIES_UNSPECIFIED, TRANSFER_BT709,
+    TRANSFER_HLG, TRANSFER_PQ, TRANSFER_UNSPECIFIED,
+};
 use crate::error::ColorError;
-
-/// H.273 `TransferCharacteristics` 16: SMPTE ST 2084, the HDR10 transfer.
-const TRANSFER_PQ: u8 = 16;
-/// H.273 `TransferCharacteristics` 18: ARIB STD-B67, the HLG transfer.
-const TRANSFER_HLG: u8 = 18;
-/// H.273 `MatrixCoefficients` 9: BT.2020 non-constant luminance.
-const MATRIX_BT2020_NCL: u8 = 9;
-/// H.273 `MatrixCoefficients` 10: BT.2020 constant luminance.
-const MATRIX_BT2020_CL: u8 = 10;
-/// H.273 `ColourPrimaries` 9: BT.2020.
-const PRIMARIES_BT2020: u8 = 9;
 
 /// Fills the unspecified fields of `bitstream` from the container tags.
 ///
@@ -155,6 +149,73 @@ pub fn color_plan(facts: &ColorFacts) -> Result<ColorPlan, ColorError> {
             transfer_characteristics: tag(facts.transfer_characteristics, TRANSFER_UNSPECIFIED),
             colour_primaries: tag(facts.colour_primaries, PRIMARIES_UNSPECIFIED),
             ..*facts
+        },
+    })
+}
+
+/// The HDR-to-SDR conversion plan and output tags for one stream.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HdrPlan {
+    /// Source transfer function to linearize with before tone mapping.
+    pub transfer: ColorTransfer,
+    /// Whether linear RGB must be converted from BT.2020 to BT.709 primaries.
+    pub gamut_convert: bool,
+    /// Tone-mapping operator applied in linear space.
+    pub operator: ToneMapOperator,
+    /// Luminance and exposure parameters for `operator`.
+    pub params: HdrParams,
+    /// Output SDR YUV spec (BT.709, preserving source range and chroma siting).
+    pub encode: YuvSpec,
+    /// Output container/bitstream colour tags (BT.709).
+    pub tags: ColorFacts,
+}
+
+/// Builds an HDR-to-SDR tone-mapping plan for `facts`.
+///
+/// Accepts BT.709, PQ (ST 2084), and HLG transfers, and BT.2020 NCL/CL or any
+/// SDR matrix supported by [`color_plan`]. Outputs BT.709 tags and a BT.709
+/// [`YuvSpec`] preserving range and chroma siting.
+///
+/// # Errors
+///
+/// [`ColorError::UnsupportedTransfer`] when `transfer_characteristics` is not
+/// BT.709, PQ, or HLG, and [`ColorError::UnsupportedMatrix`] when
+/// `matrix_coefficients` is neither BT.2020 nor supported by [`color_plan`].
+pub fn hdr_plan(
+    facts: &ColorFacts,
+    op: ToneMapOperator,
+    params: HdrParams,
+) -> Result<HdrPlan, ColorError> {
+    let transfer = facts.transfer().ok_or(ColorError::UnsupportedTransfer {
+        code: facts.transfer_characteristics,
+    })?;
+    let matrix_supported = facts.matrix_coefficients == MATRIX_BT2020_NCL
+        || facts.matrix_coefficients == MATRIX_BT2020_CL
+        || facts.matrix_coefficients == MATRIX_UNSPECIFIED
+        || facts.matrix().is_some();
+    if !matrix_supported {
+        return Err(ColorError::UnsupportedMatrix {
+            code: facts.matrix_coefficients,
+        });
+    }
+    let gamut_convert = facts.primaries() == Some(ColorPrimaries::Bt2020);
+    let siting = match facts.chroma_location {
+        Some(location) => location.horizontal(),
+        None => ChromaSiting::Left,
+    };
+    let encode = YuvSpec::new(ColorMatrix::Bt709, facts.range(), siting);
+    Ok(HdrPlan {
+        transfer,
+        gamut_convert,
+        operator: op,
+        params,
+        encode,
+        tags: ColorFacts {
+            matrix_coefficients: MATRIX_BT709,
+            transfer_characteristics: TRANSFER_BT709,
+            colour_primaries: PRIMARIES_BT709,
+            full_range: facts.full_range,
+            chroma_location: facts.chroma_location,
         },
     })
 }
@@ -446,5 +507,55 @@ mod tests {
                 Some(ChromaLocation::Center)
             );
         }
+    }
+
+    #[test]
+    fn hdr_plan_accepts_pq_and_hlg_with_bt2020() {
+        let params = HdrParams::default();
+        let pq_facts = facts(MATRIX_BT2020_NCL, TRANSFER_PQ, PRIMARIES_BT2020);
+        let plan = hdr_plan(&pq_facts, ToneMapOperator::Aces, params);
+        assert_eq!(
+            plan,
+            Ok(HdrPlan {
+                transfer: ColorTransfer::PqSt2084,
+                gamut_convert: true,
+                operator: ToneMapOperator::Aces,
+                params,
+                encode: YuvSpec::new(ColorMatrix::Bt709, ColorRange::Limited, ChromaSiting::Left),
+                tags: ColorFacts {
+                    matrix_coefficients: MATRIX_BT709,
+                    transfer_characteristics: TRANSFER_BT709,
+                    colour_primaries: PRIMARIES_BT709,
+                    full_range: false,
+                    chroma_location: None,
+                },
+            })
+        );
+
+        let hlg_facts = facts(MATRIX_BT2020_CL, TRANSFER_HLG, PRIMARIES_BT709);
+        let hlg_plan = hdr_plan(&hlg_facts, ToneMapOperator::Reinhard, params);
+        assert_eq!(hlg_plan.map(|p| p.transfer), Ok(ColorTransfer::Hlg));
+        assert_eq!(hlg_plan.map(|p| p.gamut_convert), Ok(false));
+    }
+
+    #[test]
+    fn hdr_plan_refuses_unsupported_transfer_and_matrix() {
+        let params = HdrParams::default();
+        assert_eq!(
+            hdr_plan(
+                &facts(MATRIX_BT2020_NCL, 2, PRIMARIES_BT2020),
+                ToneMapOperator::Hable,
+                params
+            ),
+            Err(ColorError::UnsupportedTransfer { code: 2 })
+        );
+        assert_eq!(
+            hdr_plan(
+                &facts(8, TRANSFER_PQ, PRIMARIES_BT2020),
+                ToneMapOperator::Hable,
+                params
+            ),
+            Err(ColorError::UnsupportedMatrix { code: 8 })
+        );
     }
 }

@@ -44,6 +44,10 @@ case "$crate" in
             "cpu-vp9,pipeline"
             "cpu-hevc,cpu-vp9,mkv"
             "cpu-av1,cpu-vp9,dav1d,mkv"
+            "vaapi"
+            "videotoolbox"
+            "mediafoundation"
+            "frame,vaapi,videotoolbox,mediafoundation"
         )
         ;;
     vidr-remaster)

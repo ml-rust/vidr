@@ -110,6 +110,13 @@ cpu-vp9 = ["frame", "vp9", "dep:rusty_vp9"]
 # the README. The kernels select AVX2 or NEON at run time through fearless_simd.
 # Pictures run on a fixed rayon pool, which lends picture rows to workers in safe code.
 cpu-hevc = ["frame", "hevc", "dep:fearless_simd", "dep:rayon"]
+# Linux VA-API dynamic library loader and `/dev/dri/renderD*` device probe.
+# Loads `libva.so.2` and `libva-drm.so.2` at run time with no build-time driver link.
+vaapi = ["decode", "h264", "hevc", "av1", "vp9", "dep:libloading"]
+# macOS VideoToolbox capability probe.
+videotoolbox = ["decode", "h264", "hevc", "av1", "vp9"]
+# Windows Media Foundation capability probe.
+mediafoundation = ["decode", "h264", "hevc", "av1", "vp9"]
 
 [dependencies]
 numr = { version = "0.16.0", optional = true }

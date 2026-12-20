@@ -26,11 +26,25 @@ pub const MATRIX_BT470BG: u8 = 5;
 pub const MATRIX_SMPTE170M: u8 = 6;
 /// H.273 `MatrixCoefficients` 7: SMPTE 240M, `Kr = 0.212`, `Kb = 0.087`.
 pub const MATRIX_SMPTE240M: u8 = 7;
+/// H.273 `MatrixCoefficients` 9: ITU-R BT.2020 non-constant luminance.
+pub const MATRIX_BT2020_NCL: u8 = 9;
+/// H.273 `MatrixCoefficients` 10: ITU-R BT.2020 constant luminance.
+pub const MATRIX_BT2020_CL: u8 = 10;
 
+/// H.273 `TransferCharacteristics` 1: ITU-R BT.709.
+pub const TRANSFER_BT709: u8 = 1;
 /// H.273 `TransferCharacteristics` 2: unspecified.
 pub const TRANSFER_UNSPECIFIED: u8 = 2;
+/// H.273 `TransferCharacteristics` 16: SMPTE ST 2084, the HDR10 transfer.
+pub const TRANSFER_PQ: u8 = 16;
+/// H.273 `TransferCharacteristics` 18: ARIB STD-B67, the HLG transfer.
+pub const TRANSFER_HLG: u8 = 18;
+/// H.273 `ColourPrimaries` 1: ITU-R BT.709.
+pub const PRIMARIES_BT709: u8 = 1;
 /// H.273 `ColourPrimaries` 2: unspecified.
 pub const PRIMARIES_UNSPECIFIED: u8 = 2;
+/// H.273 `ColourPrimaries` 9: ITU-R BT.2020.
+pub const PRIMARIES_BT2020: u8 = 9;
 
 /// The H.273 `MatrixCoefficients` of a VP9 `color_space`.
 ///
@@ -51,7 +65,7 @@ pub(crate) const fn vp9_matrix(color_space: u8) -> u8 {
         2 => MATRIX_BT709,
         3 => MATRIX_SMPTE170M,
         4 => MATRIX_SMPTE240M,
-        5 => 9,
+        5 => MATRIX_BT2020_NCL,
         7 => 0,
         _ => MATRIX_UNSPECIFIED,
     }
@@ -192,6 +206,68 @@ impl ChromaLocation {
     }
 }
 
+/// H.273 `TransferCharacteristics` variants modelled by vidr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ColorTransfer {
+    /// Code 1: ITU-R BT.709 / SDR.
+    Bt709,
+    /// Code 16: SMPTE ST 2084 (PQ), the HDR10 transfer.
+    PqSt2084,
+    /// Code 18: ARIB STD-B67 (HLG).
+    Hlg,
+}
+
+impl ColorTransfer {
+    /// Maps an H.273 `TransferCharacteristics` code to a variant.
+    pub const fn from_h273(code: u8) -> Option<Self> {
+        match code {
+            TRANSFER_BT709 => Some(Self::Bt709),
+            TRANSFER_PQ => Some(Self::PqSt2084),
+            TRANSFER_HLG => Some(Self::Hlg),
+            _ => None,
+        }
+    }
+
+    /// Returns the H.273 `TransferCharacteristics` code.
+    pub const fn to_h273(self) -> u8 {
+        match self {
+            Self::Bt709 => TRANSFER_BT709,
+            Self::PqSt2084 => TRANSFER_PQ,
+            Self::Hlg => TRANSFER_HLG,
+        }
+    }
+}
+
+/// H.273 `ColourPrimaries` variants modelled by vidr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ColorPrimaries {
+    /// Code 1: ITU-R BT.709.
+    Bt709,
+    /// Code 9: ITU-R BT.2020.
+    Bt2020,
+}
+
+impl ColorPrimaries {
+    /// Maps an H.273 `ColourPrimaries` code to a variant.
+    pub const fn from_h273(code: u8) -> Option<Self> {
+        match code {
+            PRIMARIES_BT709 => Some(Self::Bt709),
+            PRIMARIES_BT2020 => Some(Self::Bt2020),
+            _ => None,
+        }
+    }
+
+    /// Returns the H.273 `ColourPrimaries` code.
+    pub const fn to_h273(self) -> u8 {
+        match self {
+            Self::Bt709 => PRIMARIES_BT709,
+            Self::Bt2020 => PRIMARIES_BT2020,
+        }
+    }
+}
+
 /// Colour description of a decoded frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ColorFacts {
@@ -246,6 +322,18 @@ impl ColorFacts {
         } else {
             ColorRange::Limited
         }
+    }
+
+    /// The transfer function for `transfer_characteristics`, or `None` when
+    /// vidr does not model the code.
+    pub const fn transfer(&self) -> Option<ColorTransfer> {
+        ColorTransfer::from_h273(self.transfer_characteristics)
+    }
+
+    /// The colour primaries for `colour_primaries`, or `None` when vidr does
+    /// not model the code.
+    pub const fn primaries(&self) -> Option<ColorPrimaries> {
+        ColorPrimaries::from_h273(self.colour_primaries)
     }
 
     /// The numr spec for `ColorOps::yuv_to_rgb`, or `None` when

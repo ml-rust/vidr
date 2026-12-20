@@ -45,6 +45,14 @@ pub use check::{
     CheckError, DURATION_TOLERANCE, Deviation, Side, StreamFacts, TrackClass, TrackFacts,
     TrackPacketCount, check_output, check_tracks,
 };
+#[cfg(feature = "decode")]
+pub use color::{
+    BT2020_TO_BT709, HdrParams, HdrPlan, ToneMapOperator, bt2020_to_bt709_tensor, hdr_plan,
+    hlg_eotf, hlg_eotf_tensor, hlg_oetf, pq_eotf_tensor, pq_st2084_eotf, pq_st2084_oetf, tone_map,
+    tone_map_scalar,
+};
+#[cfg(feature = "decode")]
+pub use decode::{HwBackendInfo, HwDecodeBackend, best_hw_backend, probe_hw_backends};
 #[cfg(any(feature = "h264", feature = "hevc", feature = "av1", feature = "vp9"))]
 pub use error::BitstreamError;
 #[cfg(feature = "encode")]

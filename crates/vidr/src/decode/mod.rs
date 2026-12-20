@@ -22,6 +22,7 @@ mod codec;
 mod color;
 mod crop;
 pub(crate) mod frame;
+mod hw_probe;
 mod traits;
 
 #[cfg(any(feature = "dav1d", feature = "vulkan-video"))]
@@ -34,12 +35,18 @@ pub mod dav1d;
 pub mod hevc;
 #[cfg(any(feature = "cpu-hevc", feature = "vulkan-video"))]
 pub(crate) mod hevc_order;
+#[cfg(feature = "mediafoundation")]
+pub mod mediafoundation;
 #[cfg(feature = "nvdec")]
 pub mod nvdec;
 #[cfg(any(feature = "openh264", feature = "openh264-cisco"))]
 pub mod openh264;
 #[cfg(feature = "cpu-vp9")]
 pub mod rusty_vp9;
+#[cfg(feature = "vaapi")]
+pub mod vaapi;
+#[cfg(feature = "videotoolbox")]
+pub mod videotoolbox;
 #[cfg(any(feature = "cpu-vp9", feature = "vulkan-video"))]
 pub(crate) mod vp9_frame;
 
@@ -56,9 +63,12 @@ pub(crate) use color::vp9_matrix;
 ))]
 pub(crate) use color::vui_color;
 pub use color::{
-    ChromaLocation, ColorFacts, MATRIX_BT470BG, MATRIX_BT709, MATRIX_FCC, MATRIX_SMPTE170M,
-    MATRIX_SMPTE240M, MATRIX_UNSPECIFIED, PRIMARIES_UNSPECIFIED, TRANSFER_UNSPECIFIED,
+    ChromaLocation, ColorFacts, ColorPrimaries, ColorTransfer, MATRIX_BT470BG, MATRIX_BT709,
+    MATRIX_BT2020_CL, MATRIX_BT2020_NCL, MATRIX_FCC, MATRIX_SMPTE170M, MATRIX_SMPTE240M,
+    MATRIX_UNSPECIFIED, PRIMARIES_BT709, PRIMARIES_BT2020, PRIMARIES_UNSPECIFIED, TRANSFER_BT709,
+    TRANSFER_HLG, TRANSFER_PQ, TRANSFER_UNSPECIFIED,
 };
 pub use crop::{CropRect, Cropped};
 pub use frame::{DecodedFrame, PlaneForm};
+pub use hw_probe::{HwBackendInfo, HwDecodeBackend, best_hw_backend, probe_hw_backends};
 pub use traits::Decoder;
