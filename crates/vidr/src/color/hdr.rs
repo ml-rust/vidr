@@ -20,6 +20,9 @@ const PQ_C1: f64 = 3424.0 / 4096.0;
 const PQ_C2: f64 = (2413.0 / 4096.0) * 32.0;
 const PQ_C3: f64 = (2392.0 / 4096.0) * 32.0;
 
+/// Luminance in cd/m² of a linear value of `1.0` from [`pq_st2084_eotf`].
+pub const PQ_PEAK_NITS: f32 = 10_000.0;
+
 // ARIB STD-B67 (HLG) constants.
 const HLG_A: f64 = 0.178_832_77;
 const HLG_B: f64 = 1.0 - 4.0 * HLG_A;
@@ -62,7 +65,8 @@ pub enum ToneMapOperator {
 /// Parameters controlling HDR-to-SDR tone mapping.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HdrParams {
-    /// Source content peak luminance in cd/m² (nits).
+    /// Luminance in cd/m² (nits) of a linear value of `1.0`: the display peak for
+    /// HLG, and [`PQ_PEAK_NITS`] for PQ whatever the content's own peak is.
     pub peak_nits: f32,
     /// Target SDR display peak luminance in cd/m² (nits).
     pub target_nits: f32,

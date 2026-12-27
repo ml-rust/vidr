@@ -47,9 +47,9 @@ pub use check::{
 };
 #[cfg(feature = "decode")]
 pub use color::{
-    BT2020_TO_BT709, HdrParams, HdrPlan, ToneMapOperator, bt2020_to_bt709_tensor, hdr_plan,
-    hlg_eotf, hlg_eotf_tensor, hlg_oetf, pq_eotf_tensor, pq_st2084_eotf, pq_st2084_oetf, tone_map,
-    tone_map_scalar,
+    BT2020_TO_BT709, HdrParams, HdrPlan, PQ_PEAK_NITS, ToneMapOperator, bt2020_to_bt709_tensor,
+    hdr_plan, hlg_eotf, hlg_eotf_tensor, hlg_oetf, pq_eotf_tensor, pq_st2084_eotf, pq_st2084_oetf,
+    tone_map, tone_map_scalar,
 };
 #[cfg(feature = "decode")]
 pub use decode::{HwBackendInfo, HwDecodeBackend, best_hw_backend, probe_hw_backends};

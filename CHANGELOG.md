@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format is based on 
 
 - `numr` 2.0 and `boostr` 0.16 are required.
 
+### Fixed
+
+- `hdr_plan` now scales PQ sources by their fixed peak of 10,000 cd/m², so tone-mapped PQ video is no longer up to ten times too dark.
+
 ## [0.1.3] - 2026-12-14
 
 ### Added

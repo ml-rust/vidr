@@ -5,7 +5,7 @@
 
 use numr::ops::{ChromaSiting, ColorMatrix, YuvSpec};
 
-use super::hdr::{HdrParams, ToneMapOperator};
+use super::hdr::{HdrParams, PQ_PEAK_NITS, ToneMapOperator};
 use crate::decode::{
     ColorFacts, ColorPrimaries, ColorTransfer, MATRIX_BT709, MATRIX_BT2020_CL, MATRIX_BT2020_NCL,
     MATRIX_UNSPECIFIED, PRIMARIES_BT709, PRIMARIES_BT2020, PRIMARIES_UNSPECIFIED, TRANSFER_BT709,
@@ -174,7 +174,8 @@ pub struct HdrPlan {
 ///
 /// Accepts BT.709, PQ (ST 2084), and HLG transfers, and BT.2020 NCL/CL or any
 /// SDR matrix supported by [`color_plan`]. Outputs BT.709 tags and a BT.709
-/// [`YuvSpec`] preserving range and chroma siting.
+/// [`YuvSpec`] preserving range and chroma siting. For PQ, whose linear values
+/// are absolute, [`PQ_PEAK_NITS`] replaces `params.peak_nits`.
 ///
 /// # Errors
 ///
@@ -208,7 +209,13 @@ pub fn hdr_plan(
         transfer,
         gamut_convert,
         operator: op,
-        params,
+        params: HdrParams {
+            peak_nits: match transfer {
+                ColorTransfer::PqSt2084 => PQ_PEAK_NITS,
+                _ => params.peak_nits,
+            },
+            ..params
+        },
         encode,
         tags: ColorFacts {
             matrix_coefficients: MATRIX_BT709,
@@ -520,7 +527,10 @@ mod tests {
                 transfer: ColorTransfer::PqSt2084,
                 gamut_convert: true,
                 operator: ToneMapOperator::Aces,
-                params,
+                params: HdrParams {
+                    peak_nits: PQ_PEAK_NITS,
+                    ..params
+                },
                 encode: YuvSpec::new(ColorMatrix::Bt709, ColorRange::Limited, ChromaSiting::Left),
                 tags: ColorFacts {
                     matrix_coefficients: MATRIX_BT709,
@@ -536,6 +546,18 @@ mod tests {
         let hlg_plan = hdr_plan(&hlg_facts, ToneMapOperator::Reinhard, params);
         assert_eq!(hlg_plan.map(|p| p.transfer), Ok(ColorTransfer::Hlg));
         assert_eq!(hlg_plan.map(|p| p.gamut_convert), Ok(false));
+    }
+
+    #[test]
+    fn a_pq_plan_shows_the_target_white_at_its_own_luminance() {
+        let params = HdrParams::default();
+        let facts = facts(MATRIX_BT2020_NCL, TRANSFER_PQ, PRIMARIES_BT2020);
+        let plan = hdr_plan(&facts, ToneMapOperator::Reinhard, params).map(|plan| plan.params);
+        // 100 cd/m², the target's white, is 1 before the curve and so 1/2 after.
+        let linear = crate::color::pq_st2084_eotf(crate::color::pq_st2084_oetf(0.01));
+        let shown = plan
+            .map(|params| crate::color::tone_map_scalar(linear, ToneMapOperator::Reinhard, params));
+        assert!(shown.is_ok_and(|v| (v - 0.5).abs() < 1e-4), "{shown:?}");
     }
 
     #[test]
