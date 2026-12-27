@@ -137,14 +137,14 @@ ash = { version = "0.38", optional = true }
 # The version numr uses, so `wgpu::Device` and `wgpu::Buffer` are one type.
 wgpu = { version = "31.0", optional = true }
 # SPS, PPS, and slice headers for Vulkan's `StdVideo` structures.
-h264-reader = { version = "0.9", optional = true }
+h264-reader = { version = "0.10", optional = true }
 dav1d = { version = "0.12", optional = true }
 openh264 = { version = "0.9", optional = true, default-features = false }
 rav1r = { version = "0.1", optional = true, default-features = false, features = [
   "threading",
 ] }
 # Pinned: conformance runs against this exact release.
-rusty_vp9 = { version = "=0.3.0", optional = true, default-features = false }
+rusty_vp9 = { version = "=0.4.0", optional = true, default-features = false }
 # The vector types and CPU feature tokens of the HEVC kernels. The fallback feature gives
 # the scalar token on every target, for CPUs with neither AVX2 nor NEON and for the tests.
 fearless_simd = { version = "1.2", optional = true, features = [
