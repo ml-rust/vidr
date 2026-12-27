@@ -156,7 +156,9 @@ pub fn color_plan(facts: &ColorFacts) -> Result<ColorPlan, ColorError> {
 /// The HDR-to-SDR conversion plan and output tags for one stream.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HdrPlan {
-    /// Source transfer function to linearize with before tone mapping.
+    /// Source transfer function to linearize with before tone mapping. HLG gives scene
+    /// light, so [`hlg_ootf_tensor`](super::hlg_ootf_tensor) with `params.peak_nits` comes
+    /// next, before the gamut conversion.
     pub transfer: ColorTransfer,
     /// Whether linear RGB must be converted from BT.2020 to BT.709 primaries.
     pub gamut_convert: bool,

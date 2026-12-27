@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Added
+
+- `hlg_ootf` and `hlg_ootf_tensor` turn the scene light of HLG video into display light, and `hlg_system_gamma` gives their gamma. Apply them after the HLG curve and before tone mapping, or the picture has the wrong contrast.
+
 ### Changed
 
 - `numr` 2.0 and `boostr` 0.16 are required.

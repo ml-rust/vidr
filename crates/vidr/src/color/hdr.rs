@@ -29,6 +29,13 @@ const HLG_B: f64 = 1.0 - 4.0 * HLG_A;
 // 0.5 - a * ln(4 * a)
 const HLG_C: f64 = 0.559_910_73;
 
+/// Luminance weights of linear BT.2020 red, green and blue.
+const BT2020_LUMA: [f32; 3] = [0.2627, 0.6780, 0.0593];
+
+// Lowest scene luminance the HLG OOTF raises to a power. Below a system gamma of 1 the
+// power is negative, so zero would give infinity.
+const HLG_MIN_LUMA: f64 = 1.0e-6;
+
 // Uncharted 2 (Hable) filmic curve constants.
 const HABLE_A: f64 = 0.15;
 const HABLE_B: f64 = 0.50;
@@ -132,6 +139,31 @@ pub fn hlg_eotf(e: f32) -> f32 {
     v as f32
 }
 
+/// System gamma of an HLG display with a peak of `peak_nits` cd/m² (ITU-R BT.2100).
+///
+/// It is 1.2 at 1,000 cd/m². Outside 400 to 2,000 cd/m² it follows the extended model of
+/// ITU-R BT.2390.
+pub fn hlg_system_gamma(peak_nits: f32) -> f32 {
+    let ratio = f64::from(peak_nits.max(1.0)) / 1000.0;
+    let gamma = if (0.4..=2.0).contains(&ratio) {
+        1.2 + 0.42 * ratio.log10()
+    } else {
+        1.2 * 1.111_f64.powf(ratio.log2())
+    };
+    gamma as f32
+}
+
+/// HLG opto-optical transfer function (ITU-R BT.2100).
+///
+/// Maps scene-linear BT.2020 `rgb` from [`hlg_eotf`] to display-linear light, where `1.0`
+/// is `peak_nits`. It scales all three channels by the same power of the scene luminance.
+pub fn hlg_ootf(rgb: [f32; 3], peak_nits: f32) -> [f32; 3] {
+    let luma: f32 = rgb.iter().zip(BT2020_LUMA).map(|(c, w)| c * w).sum();
+    let power = f64::from(hlg_system_gamma(peak_nits)) - 1.0;
+    let scale = f64::from(luma).clamp(HLG_MIN_LUMA, 1.0).powf(power);
+    rgb.map(|c| (f64::from(c) * scale) as f32)
+}
+
 fn hable_curve(x: f64) -> f64 {
     let num = x * (HABLE_A * x + HABLE_C * HABLE_B) + HABLE_D * HABLE_E;
     let den = x * (HABLE_A * x + HABLE_B) + HABLE_D * HABLE_F;
@@ -197,6 +229,57 @@ where
     let half = client.fill(e.shape(), 0.5, e.dtype())?;
     let mask = client.le(&e, &half)?;
     client.where_cond(&mask, &low, &high)
+}
+
+/// Applies [`hlg_ootf`] to a scene-linear BT.2020 image without host copies of it.
+///
+/// Expects an `F32` tensor in `layout` (`[1, 3, H, W]` for `Nchw` or `[B, H, W, 3]` for
+/// `Nhwc`). Run it between [`hlg_eotf_tensor`] and [`bt2020_to_bt709_tensor`].
+///
+/// # Errors
+///
+/// Returns [`Error::UnsupportedDType`] if `input` is not `F32`, [`Error::InvalidArgument`]
+/// if the shape does not match `layout`, or any numr backend error.
+pub fn hlg_ootf_tensor<R, C>(
+    client: &C,
+    input: &Tensor<R>,
+    layout: ConvLayout,
+    peak_nits: f32,
+) -> Result<Tensor<R>>
+where
+    R: Runtime<DType = DType>,
+    C: MatmulOps<R> + BinaryOps<R> + ScalarOps<R> + UtilityOps<R>,
+{
+    if input.dtype() != DType::F32 {
+        return Err(Error::UnsupportedDType {
+            dtype: input.dtype(),
+            op: "hlg_ootf_tensor",
+        });
+    }
+    let image = input.contiguous()?;
+    let luma = match (layout, input.shape()) {
+        (ConvLayout::Nhwc, &[batch, height, width, 3]) => {
+            let weights = Tensor::<R>::from_slice(&BT2020_LUMA, &[3, 1], input.device())?;
+            let pixels = image.reshape(&[batch * height * width, 3])?;
+            let luma = client.matmul(&pixels, &weights)?;
+            luma.reshape(&[batch, height, width, 1])?
+        }
+        (ConvLayout::Nchw, &[1, 3, height, width]) => {
+            let weights = Tensor::<R>::from_slice(&BT2020_LUMA, &[1, 3], input.device())?;
+            let pixels = image.reshape(&[3, height * width])?;
+            let luma = client.matmul(&weights, &pixels)?;
+            luma.reshape(&[1, 1, height, width])?
+        }
+        (_, shape) => {
+            return Err(Error::InvalidArgument {
+                arg: "input",
+                reason: format!("expected {layout:?} RGB tensor with 3 channels, got {shape:?}"),
+            });
+        }
+    };
+    let luma = client.clamp(&luma, HLG_MIN_LUMA, 1.0)?;
+    let scale = client.pow_scalar(&luma, f64::from(hlg_system_gamma(peak_nits)) - 1.0)?;
+    client.mul(&image, &scale)
 }
 
 /// Converts linear BT.2020 RGB to linear BT.709 RGB on the device without host copies
@@ -334,6 +417,48 @@ mod tests {
                 "PQ round-trip failed at e={e}: l={l}, round={round}"
             );
         }
+    }
+
+    #[test]
+    fn hlg_ootf_follows_bt2100() {
+        assert!((hlg_system_gamma(1000.0) - 1.2).abs() < 1e-6);
+        assert!((hlg_system_gamma(2000.0) - 1.326_432).abs() < 1e-5);
+        assert!((hlg_system_gamma(4000.0) - 1.481_185).abs() < 1e-5);
+        // Reference white, an HLG signal of 0.75, is 203 cd/m2 on a 1,000 cd/m2 display.
+        let white = hlg_ootf([hlg_eotf(0.75); 3], 1000.0);
+        assert!((white[0] * 1000.0 - 203.0).abs() < 1.0, "{white:?}");
+        assert_eq!(hlg_ootf([1.0; 3], 1000.0), [1.0; 3]);
+        assert_eq!(hlg_ootf([0.0; 3], 100.0), [0.0; 3]);
+        // One factor for all channels keeps the hue.
+        let [r, g, b] = hlg_ootf([0.4, 0.2, 0.1], 1000.0);
+        assert!((r / g - 2.0).abs() < 1e-5 && (g / b - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn hlg_ootf_tensor_matches_the_scalar_in_both_layouts() -> Result<()> {
+        let device = CpuDevice::new();
+        let client = CpuRuntime::default_client(&device);
+        let pixels = [[0.0_f32; 3], [0.4, 0.2, 0.1], [1.0; 3], [0.02, 0.9, 0.3]];
+        for peak in [200.0, 1000.0] {
+            let want: Vec<f32> = pixels.iter().flat_map(|p| hlg_ootf(*p, peak)).collect();
+            let flat: Vec<f32> = pixels.concat();
+            let nhwc = Tensor::<CpuRuntime>::from_slice(&flat, &[1, 2, 2, 3], &device)?;
+            let got = hlg_ootf_tensor(&client, &nhwc, ConvLayout::Nhwc, peak)?;
+            let planar = |v: &[f32]| -> Vec<f32> {
+                (0..3)
+                    .flat_map(|c| v.iter().skip(c).step_by(3).copied())
+                    .collect()
+            };
+            let nchw = Tensor::<CpuRuntime>::from_slice(&planar(&flat), &[1, 3, 2, 2], &device)?;
+            let got_planar = hlg_ootf_tensor(&client, &nchw, ConvLayout::Nchw, peak)?;
+            let pairs = got.to_vec::<f32>().into_iter().zip(want.clone());
+            let planar_pairs = got_planar.to_vec::<f32>().into_iter().zip(planar(&want));
+            for (g, w) in pairs.chain(planar_pairs) {
+                assert!((g - w).abs() < 1e-5, "{g} vs {w} at {peak}");
+            }
+            assert!(hlg_ootf_tensor(&client, &nhwc, ConvLayout::Nchw, peak).is_err());
+        }
+        Ok(())
     }
 
     #[test]
