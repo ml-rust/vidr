@@ -2,20 +2,20 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-27
 
 ### Added
 
-- `hlg_ootf` and `hlg_ootf_tensor` turn the scene light of HLG video into display light, and `hlg_system_gamma` gives their gamma. Apply them after the HLG curve and before tone mapping, or the picture has the wrong contrast.
+- Hybrid Log-Gamma display transfer helpers convert scene light to display light and compute the system gamma for accurate contrast before tone mapping.
 
 ### Changed
 
-- `numr` 2.0 and `boostr` 0.16 are required.
+- Updated dependencies to numr 2.1, boostr 0.16.1, containr 0.2, and wgpu 31.
 
 ### Fixed
 
-- `hdr_plan` now scales PQ sources by their fixed peak of 10,000 cd/m², so tone-mapped PQ video is no longer up to ten times too dark.
-- `vidr-remaster` no longer hangs when a codec or model panics during the encode pass.
+- Tone mapping now scales Perceptual Quantizer sources by their fixed 10,000 nit peak instead of producing overly dark video.
+- The remaster command no longer hangs when a codec or model panics during the encode pass.
 
 ## [0.1.3] - 2026-12-14
 
