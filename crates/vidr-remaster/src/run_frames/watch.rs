@@ -1,7 +1,7 @@
 //! The watcher thread that reports the frames of the encode pass.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
 
 use vidr::pipeline::PumpControl;
@@ -11,6 +11,22 @@ use crate::run::Progress;
 
 /// How often the watcher reads the pump's counters.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Ends the watcher when it drops, so a panic in the pump ends it too. Otherwise the
+/// thread scope waits for the watcher for ever, and the run hangs on the panic.
+struct EndWatcher<'a> {
+    finished: &'a AtomicBool,
+    watcher: Option<&'a Thread>,
+}
+
+impl Drop for EndWatcher<'_> {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Release);
+        if let Some(watcher) = self.watcher {
+            watcher.unpark();
+        }
+    }
+}
 
 /// Runs `pump` on this thread while a watcher thread reports the frames it
 /// encodes. A run with no watcher thread still completes, with no frame events.
@@ -49,14 +65,44 @@ where
                 }
             })
             .ok();
+        let end = EndWatcher {
+            finished: &finished,
+            watcher: watcher.as_ref().map(|watcher| watcher.thread()),
+        };
         let result = pump();
-        finished.store(true, Ordering::Release);
+        drop(end);
         if let Some(watcher) = watcher {
-            watcher.thread().unpark();
             // A panic in the caller's callback does not change the run's result.
             let _ = watcher.join();
         }
         result
     });
     Ok(result?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::mpsc;
+
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_pump_reaches_the_caller() {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let caught = catch_unwind(AssertUnwindSafe(|| {
+                watch_frames(
+                    &mut |_| {},
+                    &PumpControl::new(),
+                    1,
+                    || -> Result<(), RemasterError> { panic!("the pump fails") },
+                )
+            }));
+            // The receiver is gone only when the test has already failed.
+            let _ = sender.send(caught.is_err());
+        });
+        let panicked = receiver.recv_timeout(Duration::from_secs(10));
+        assert_eq!(panicked, Ok(true), "the watcher thread kept the run open");
+    }
 }
