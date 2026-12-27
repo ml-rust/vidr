@@ -120,7 +120,7 @@ videotoolbox = ["decode", "h264", "hevc", "av1", "vp9"]
 mediafoundation = ["decode", "h264", "hevc", "av1", "vp9"]
 
 [dependencies]
-numr = { version = "1.0", optional = true }
+numr = { version = "2.0", optional = true }
 containr = { version = "0.1.2", optional = true }
 # Driver API only, the same version and features numr enables, so one copy
 # links. vidr calls `cuMemcpy2DAsync` and stream events on numr's stream, and

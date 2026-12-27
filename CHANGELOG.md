@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format is based on 
 
 ## [Unreleased]
 
+### Changed
+
+- `numr` 2.0 and `boostr` 0.16 are required.
+
 ## [0.1.3] - 2026-12-14
 
 ### Added
