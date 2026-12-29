@@ -65,6 +65,7 @@ impl NalCodec {
 
 /// A config record for a NAL unit codec.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum NalConfig {
     /// `avcC`.
     #[cfg(feature = "h264")]

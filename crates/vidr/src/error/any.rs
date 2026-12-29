@@ -22,6 +22,7 @@ use crate::check::CheckError;
 
 /// Any vidr error.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// Exact arithmetic or tick conversion.
     Time(TimeError),

@@ -233,7 +233,7 @@ where
 
 /// Applies [`hlg_ootf`] to a scene-linear BT.2020 image without host copies of it.
 ///
-/// Expects an `F32` tensor in `layout` (`[1, 3, H, W]` for `Nchw` or `[B, H, W, 3]` for
+/// Expects an `F32` tensor in `layout` (`[B, 3, H, W]` for `Nchw` or `[B, H, W, 3]` for
 /// `Nhwc`). Run it between [`hlg_eotf_tensor`] and [`bt2020_to_bt709_tensor`].
 ///
 /// # Errors
@@ -269,6 +269,18 @@ where
             let pixels = image.reshape(&[3, height * width])?;
             let luma = client.matmul(&weights, &pixels)?;
             luma.reshape(&[1, 1, height, width])?
+        }
+        (ConvLayout::Nchw, &[batch, 3, height, width]) => {
+            let w_data: Vec<f32> = BT2020_LUMA
+                .iter()
+                .copied()
+                .cycle()
+                .take(batch * 3)
+                .collect();
+            let weights = Tensor::<R>::from_slice(&w_data, &[batch, 1, 3], input.device())?;
+            let pixels = image.reshape(&[batch, 3, height * width])?;
+            let luma = client.matmul(&weights, &pixels)?;
+            luma.reshape(&[batch, 1, height, width])?
         }
         (_, shape) => {
             return Err(Error::InvalidArgument {
@@ -457,6 +469,35 @@ mod tests {
                 assert!((g - w).abs() < 1e-5, "{g} vs {w} at {peak}");
             }
             assert!(hlg_ootf_tensor(&client, &nhwc, ConvLayout::Nchw, peak).is_err());
+
+            // Batched NCHW (B = 2) matches scalar hlg_ootf.
+            let batch_pixels: Vec<[f32; 3]> = pixels.iter().chain(pixels.iter()).copied().collect();
+            let batch_want: Vec<f32> = batch_pixels
+                .iter()
+                .flat_map(|p| hlg_ootf(*p, peak))
+                .collect();
+            let batch_nchw_data: Vec<f32> = (0..2)
+                .flat_map(|b| {
+                    let slice = &batch_pixels[b * 4..(b + 1) * 4];
+                    (0..3)
+                        .flat_map(|c| slice.iter().map(move |p| p[c]))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            let batch_want_nchw: Vec<f32> = (0..2)
+                .flat_map(|b| planar(&batch_want[b * 12..(b + 1) * 12]))
+                .collect();
+            let batch_nchw =
+                Tensor::<CpuRuntime>::from_slice(&batch_nchw_data, &[2, 3, 2, 2], &device)?;
+            let got_batch_nchw = hlg_ootf_tensor(&client, &batch_nchw, ConvLayout::Nchw, peak)?;
+            assert_eq!(got_batch_nchw.shape(), &[2, 3, 2, 2]);
+            for (g, w) in got_batch_nchw
+                .to_vec::<f32>()
+                .into_iter()
+                .zip(batch_want_nchw)
+            {
+                assert!((g - w).abs() < 1e-5, "batch NCHW: {g} vs {w} at {peak}");
+            }
         }
         Ok(())
     }
