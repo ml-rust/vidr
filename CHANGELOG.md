@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-28
+
+### Breaking
+
+- The top-level error enum and codec config record enum are now marked non-exhaustive, so external matches must include a wildcard arm.
+
+### Added
+
+- Hybrid Log-Gamma display transfer tensor operations now support batched planar RGB tensors with more than one frame.
+
+### Changed
+
+- Updated dependencies to numr 3.0, boostr 0.17, h264-reader 0.10, and the VP9 decoder version 0.4.0.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

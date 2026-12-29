@@ -1,6 +1,6 @@
 [package]
 name = "vidr"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Video library for Rust: hardware and CPU decode and encode, with H.264, HEVC, AV1 and VP9 support, colour handling and frames as GPU tensors"
@@ -120,7 +120,7 @@ videotoolbox = ["decode", "h264", "hevc", "av1", "vp9"]
 mediafoundation = ["decode", "h264", "hevc", "av1", "vp9"]
 
 [dependencies]
-numr = { version = "2.1", optional = true }
+numr = { version = "3.0", optional = true }
 containr = { version = "0.2", optional = true }
 # Driver API only, the same version and features numr enables, so one copy
 # links. vidr calls `cuMemcpy2DAsync` and stream events on numr's stream, and
@@ -137,14 +137,14 @@ ash = { version = "0.38", optional = true }
 # The version numr uses, so `wgpu::Device` and `wgpu::Buffer` are one type.
 wgpu = { version = "31.0", optional = true }
 # SPS, PPS, and slice headers for Vulkan's `StdVideo` structures.
-h264-reader = { version = "0.9", optional = true }
+h264-reader = { version = "0.10", optional = true }
 dav1d = { version = "0.12", optional = true }
 openh264 = { version = "0.9", optional = true, default-features = false }
 rav1r = { version = "0.1", optional = true, default-features = false, features = [
   "threading",
 ] }
 # Pinned: conformance runs against this exact release.
-rusty_vp9 = { version = "=0.3.0", optional = true, default-features = false }
+rusty_vp9 = { version = "=0.4.0", optional = true, default-features = false }
 # The vector types and CPU feature tokens of the HEVC kernels. The fallback feature gives
 # the scalar token on every target, for CPUs with neither AVX2 nor NEON and for the tests.
 fearless_simd = { version = "1.2", optional = true, features = [
